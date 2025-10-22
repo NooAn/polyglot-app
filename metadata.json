@@ -1,0 +1,5 @@
+{
+  "name": "Polyglot Progress",
+  "description": "A language learning application that generates progressively complex dialogues. Starting with 10 words, each new dialogue adds two more, with opportunities to change the topic every 10 rounds.",
+  "requestFramePermissions": []
+}
