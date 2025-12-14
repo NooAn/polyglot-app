@@ -1,3 +1,4 @@
+
 export interface Language {
   code: string;
   name: string;
@@ -37,4 +38,25 @@ export interface TopicState {
 
 export interface History {
   [key: string]: TopicState;
+}
+
+export interface GrammarToken {
+  term: string;
+  transliteration?: string;
+  type: string;
+  definition: string;
+  notes?: string;
+}
+
+export interface AlphabetChar {
+  char: string;
+  transliteration: string;
+  name?: string;
+}
+
+export interface GrammarAnalysis {
+  sentence: string;
+  tokens: GrammarToken[];
+  overview: string;
+  alphabet?: AlphabetChar[];
 }

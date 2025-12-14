@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useCallback } from 'react';
-import { generateTopicSuggestions } from '../services/geminiService';
+import { generateTopicSuggestions, API_KEY_ERROR_CODE } from '../services/geminiService';
 import { LoadingSpinner, RefreshIcon } from './icons';
 import type { Language } from '../types';
 
@@ -10,9 +10,10 @@ interface TopicModalProps {
   iteration: number;
   learningLanguage: Language;
   currentTopic: string;
+  onApiKeyNeeded: () => void;
 }
 
-export const TopicModal: React.FC<TopicModalProps> = ({ isOpen, onSetTopic, onContinue, iteration, learningLanguage, currentTopic }) => {
+export const TopicModal: React.FC<TopicModalProps> = ({ isOpen, onSetTopic, onContinue, iteration, learningLanguage, currentTopic, onApiKeyNeeded }) => {
   const [newTopic, setNewTopic] = useState('');
   const [suggestions, setSuggestions] = useState<string[]>([]);
   const [isLoadingSuggestions, setIsLoadingSuggestions] = useState(false);
@@ -25,11 +26,15 @@ export const TopicModal: React.FC<TopicModalProps> = ({ isOpen, onSetTopic, onCo
     if (Array.isArray(result)) {
       setSuggestions(result);
     } else {
+      if (result.error === API_KEY_ERROR_CODE) {
+        onApiKeyNeeded();
+        return;
+      }
       setSuggestionError(result.error);
       setSuggestions([]);
     }
     setIsLoadingSuggestions(false);
-  }, [learningLanguage, currentTopic]);
+  }, [learningLanguage, currentTopic, onApiKeyNeeded]);
 
   useEffect(() => {
     if (isOpen) {

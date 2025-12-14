@@ -1,16 +1,8 @@
 import { GoogleGenAI, Type, Modality } from "@google/genai";
 import { NON_LATIN_LANGUAGE_CODES } from "../constants";
-import type { Language, Dialogue, Level } from '../types';
+import type { Language, Dialogue, Level, GrammarAnalysis } from '../types';
 
-if (!process.env.API_KEY) {
-  throw new Error("API_KEY environment variable is not set");
-}
-
-const ai = new GoogleGenAI({ apiKey: process.env.API_KEY });
-
-const getApiKeyErrorMessage = () => {
-  return "API Key Error: The API key is invalid or not authorized. This can happen for several reasons:\n\n1. The key is incorrect or inactive.\n2. Billing is not enabled for the associated Google Cloud project.\n3. The key has IP or other restrictions that would block access.\n4. Geographic Restrictions: The Gemini API is not available in all regions. Your location (e.g., Spain) may not be supported yet.\n\nTo confirm regional availability, please check the official documentation at ai.google.dev/gemini-api/docs/available-regions";
-};
+export const API_KEY_ERROR_CODE = 'API_KEY_NEEDED';
 
 export const generateDialogue = async (
   learningLanguage: Language,
@@ -45,10 +37,15 @@ export const generateDialogue = async (
     2.  Target Language for Translation: ${translationLanguage.name}
     3.  Topic: "${topic}"
     4.  Total unique words in the target language dialogue: Approximately ${wordCount} words. This is a guideline for length, not a strict rule.
-    5.  Dialogue Format: The dialogue is between two speakers, "A" (male) and "B" (female). The dialogue must be natural and relevant to the topic. Crucially, each speaker's turn MUST be on a new line, starting with "A: " or "B: ".
-        For example:
-        A: Hello.
-        B: Hi, how are you?
+    5.  Dialogue Format: The dialogue is between two speakers, "A" (male) and "B" (female). The dialogue must be natural and relevant to the topic. 
+        Crucially, each speaker's turn MUST be on a new line. 
+        **DO NOT** include speaker labels like "A:" or "B:" or names. Just provide the raw spoken text on each line.
+        
+        Example Output Format:
+        Hello.
+        Hi, how are you?
+        I am good, thanks.
+        
         This new-line formatting must be strictly applied to the main dialogue, the translation, and the transliteration (if applicable).
     ${arabicGrammarRule}
     ${needsTransliteration ? `6.  Transliteration: Provide a simple, easy-to-read Latin (romanized) transliteration of the dialogue in ${learningLanguage.name}.` : ''}
@@ -59,11 +56,11 @@ export const generateDialogue = async (
   const properties: any = {
     dialogue: {
       type: Type.STRING,
-      description: `The dialogue in ${learningLanguage.name}, with each speaker on a new line separated by '\\n'. Example: "A: Hello.\\nB: Hi."`,
+      description: `The dialogue in ${learningLanguage.name}, with each speaker on a new line separated by '\\n'. Do NOT use labels like "A:" or "B:".`,
     },
     translation: {
       type: Type.STRING,
-      description: `The translation of the dialogue in ${translationLanguage.name}, with each speaker on a new line separated by '\\n'. Example: "A: Ciao.\\nB: Ciao."`,
+      description: `The translation of the dialogue in ${translationLanguage.name}, with each speaker on a new line separated by '\\n'.`,
     },
   };
   const required = ['dialogue', 'translation'];
@@ -71,7 +68,7 @@ export const generateDialogue = async (
   if (needsTransliteration) {
     properties.transliteration_latin = {
       type: Type.STRING,
-      description: `The Latin transliteration of the dialogue in ${learningLanguage.name}, with each speaker on a new line separated by '\\n'. Example: "A: Marhaba.\\nB: Ahlan."`,
+      description: `The Latin transliteration of the dialogue in ${learningLanguage.name}, with each speaker on a new line separated by '\\n'.`,
     };
     required.push('transliteration_latin');
   }
@@ -83,6 +80,11 @@ export const generateDialogue = async (
   };
 
   try {
+    if (!process.env.API_KEY) {
+      return { error: API_KEY_ERROR_CODE };
+    }
+    const ai = new GoogleGenAI({ apiKey: process.env.API_KEY });
+
     const response = await ai.models.generateContent({
       model: 'gemini-2.5-flash',
       contents: prompt,
@@ -112,7 +114,7 @@ export const generateDialogue = async (
     console.error("Error generating dialogue:", error);
     if (error instanceof Error) {
         if (error.message.includes("API_KEY_INVALID") || error.message.includes("API key not valid")) {
-            return { error: getApiKeyErrorMessage() };
+            return { error: API_KEY_ERROR_CODE };
         }
         return { error: `Error: Could not generate dialogue. ${error.message}` };
     }
@@ -126,7 +128,20 @@ export const generateSpeech = async (text: string): Promise<string | { error: st
     if (!text || text.trim() === '') {
       throw new Error("Input text for speech generation is empty.");
     }
-    const ttsPrompt = `TTS the following conversation between A and B:\n${text}`;
+    if (!process.env.API_KEY) {
+      return { error: API_KEY_ERROR_CODE };
+    }
+
+    // Since the text no longer has labels, we must manually inject them for the TTS model
+    // to correctly distinguish between Speaker A (Male) and Speaker B (Female).
+    const lines = text.split('\n').filter(line => line.trim() !== '');
+    const labeledText = lines.map((line, index) => {
+        const speaker = index % 2 === 0 ? 'A' : 'B';
+        return `${speaker}: ${line}`;
+    }).join('\n');
+
+    const ai = new GoogleGenAI({ apiKey: process.env.API_KEY });
+    const ttsPrompt = `TTS the following conversation between A and B:\n${labeledText}`;
 
     const response = await ai.models.generateContent({
       model: "gemini-2.5-flash-preview-tts",
@@ -180,7 +195,7 @@ export const generateSpeech = async (text: string): Promise<string | { error: st
     console.error("Error generating speech:", error);
     if (error instanceof Error) {
         if (error.message.includes("API_KEY_INVALID") || error.message.includes("API key not valid")) {
-            return { error: getApiKeyErrorMessage() };
+            return { error: API_KEY_ERROR_CODE };
         }
         return { error: `Error: Could not generate audio. ${error.message}` };
     }
@@ -197,12 +212,17 @@ export const translateText = async (
     Translate the following text from ${sourceLanguage.name} to ${targetLanguage.name}.
     The text is a dialogue between speaker "A" and "B". Preserve the new-line format for each speaker.
     Provide only the translated text, without any additional comments, explanations, or formatting.
+    Do NOT add "A:" or "B:" labels.
 
     Text to translate:
     "${textToTranslate}"
   `;
 
   try {
+    if (!process.env.API_KEY) {
+      return { error: API_KEY_ERROR_CODE };
+    }
+    const ai = new GoogleGenAI({ apiKey: process.env.API_KEY });
     const response = await ai.models.generateContent({
       model: 'gemini-2.5-flash',
       contents: prompt,
@@ -218,7 +238,7 @@ export const translateText = async (
     console.error("Error translating text:", error);
     if (error instanceof Error) {
         if (error.message.includes("API_KEY_INVALID") || error.message.includes("API key not valid")) {
-            return { error: getApiKeyErrorMessage() };
+            return { error: API_KEY_ERROR_CODE };
         }
         return { error: `Error: Could not translate text. ${error.message}` };
     }
@@ -256,6 +276,10 @@ export const generateTopicSuggestions = async (
   };
 
   try {
+    if (!process.env.API_KEY) {
+      return { error: API_KEY_ERROR_CODE };
+    }
+    const ai = new GoogleGenAI({ apiKey: process.env.API_KEY });
     const response = await ai.models.generateContent({
       model: 'gemini-2.5-flash',
       contents: prompt,
@@ -278,10 +302,124 @@ export const generateTopicSuggestions = async (
     console.error("Error generating topic suggestions:", error);
     if (error instanceof Error) {
         if (error.message.includes("API_KEY_INVALID") || error.message.includes("API key not valid")) {
-            return { error: getApiKeyErrorMessage() };
+            return { error: API_KEY_ERROR_CODE };
         }
         return { error: `Error: Could not get suggestions. ${error.message}` };
     }
     return { error: "Error: An unknown error occurred while getting suggestions." };
+  }
+};
+
+export const generateGrammarAnalysis = async (
+  sentence: string,
+  language: Language,
+  level: Level
+): Promise<GrammarAnalysis | { error: string }> => {
+  const needsTransliteration = NON_LATIN_LANGUAGE_CODES.includes(language.code);
+  const needsAlphabetTable = ['ka'].includes(language.code) || language.code.startsWith('ar') || ['ary', 'afb', 'apc', 'arz'].includes(language.code);
+
+  const prompt = `
+    Analyze the grammar of the following sentence in ${language.name} for a student at level ${level.name} (${level.description}).
+    
+    Sentence: "${sentence}"
+    
+    1. Provide a breakdown of key words or phrases (tokens), explaining their grammatical role and meaning in this specific context.
+       ${needsTransliteration ? 'Include a simple Latin (romanized) transliteration for each token.' : ''}
+    2. Provide a brief overall explanation of the sentence structure.
+    ${needsAlphabetTable ? '3. List the unique alphabet characters (letters) used in this sentence to help the student read. Include the character, its name, and its sound (transliteration).' : ''}
+    
+    Respond in JSON format with the following schema:
+    {
+      "sentence": "${sentence}",
+      "tokens": [
+        { 
+            "term": "word", 
+            ${needsTransliteration ? '"transliteration": "latin script representation",' : ''}
+            "type": "part of speech/grammar", 
+            "definition": "meaning", 
+            "notes": "optional grammar notes" 
+        }
+      ],
+      "overview": "Brief explanation of the sentence structure.",
+      ${needsAlphabetTable ? '"alphabet": [{ "char": "Letter", "name": "Name of letter", "transliteration": "sound" }]' : ''}
+    }
+  `;
+  
+  const tokenProperties: any = {
+    term: { type: Type.STRING },
+    type: { type: Type.STRING },
+    definition: { type: Type.STRING },
+    notes: { type: Type.STRING, nullable: true },
+  };
+
+  const tokenRequired = ['term', 'type', 'definition'];
+
+  if (needsTransliteration) {
+    tokenProperties.transliteration = { type: Type.STRING };
+    tokenRequired.push('transliteration');
+  }
+
+  const schemaProperties: any = {
+      sentence: { type: Type.STRING },
+      tokens: {
+        type: Type.ARRAY,
+        items: {
+          type: Type.OBJECT,
+          properties: tokenProperties,
+          required: tokenRequired,
+        }
+      },
+      overview: { type: Type.STRING },
+  };
+  
+  const schemaRequired = ['sentence', 'tokens', 'overview'];
+
+  if (needsAlphabetTable) {
+    schemaProperties.alphabet = {
+        type: Type.ARRAY,
+        items: {
+            type: Type.OBJECT,
+            properties: {
+                char: { type: Type.STRING },
+                name: { type: Type.STRING },
+                transliteration: { type: Type.STRING },
+            },
+            required: ['char', 'transliteration']
+        }
+    };
+    schemaRequired.push('alphabet');
+  }
+  
+  const responseSchema = {
+    type: Type.OBJECT,
+    properties: schemaProperties,
+    required: schemaRequired,
+  };
+
+  try {
+    if (!process.env.API_KEY) {
+      return { error: API_KEY_ERROR_CODE };
+    }
+    const ai = new GoogleGenAI({ apiKey: process.env.API_KEY });
+    const response = await ai.models.generateContent({
+      model: 'gemini-2.5-flash',
+      contents: prompt,
+      config: {
+        temperature: 0.5,
+        responseMimeType: "application/json",
+        responseSchema,
+      },
+    });
+
+    return JSON.parse(response.text.trim()) as GrammarAnalysis;
+  } catch (error) {
+    console.error("Error generating grammar analysis:", error);
+    if (error instanceof Error) {
+       if (error.message.includes("API_KEY_INVALID") || error.message.includes("API key not valid")) {
+            return { error: API_KEY_ERROR_CODE };
+        }
+       return { error: `Error: Could not analyze grammar. ${error.message}` };
+    }
+    return { error: "Error: An unknown error occurred." };
   }
 };
